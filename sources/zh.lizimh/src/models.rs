@@ -233,6 +233,184 @@ pub struct ChapterDto {
     #[serde(default, deserialize_with = "number")]
     pub created_at: i64,
 }
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChapterMeta {
+    pub chapter_number: Option<f32>,
+    pub volume_number: Option<f32>,
+    pub title: Option<String>,
+}
+
+const SPECIAL_PREFIXES: &[&str] = &[
+    "番外",
+    "特别篇",
+    "特典",
+    "附录",
+    "后记",
+    "预告",
+    "特辑",
+    "小剧场",
+    "加笔",
+    "联动",
+    "访谈",
+    "贺图",
+    "人气投票",
+];
+
+fn is_title_sep(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '-' | '—' | '–' | '－' | ':' | '：' | '.' | '·' | '•' | '、' | '/' | '|'
+        )
+}
+
+fn strip_outer_parens(mut s: &str) -> &str {
+    loop {
+        s = s.trim();
+        let Some((open, close)) = s.chars().next().and_then(|c| match c {
+            '(' => Some(('(', ')')),
+            '（' => Some(('（', '）')),
+            _ => None,
+        }) else {
+            return s;
+        };
+        if !s.ends_with(close) {
+            return s;
+        }
+        let mut depth = 0usize;
+        let mut closes_at_end = false;
+        let total_len = s.len();
+        for (idx, ch) in s.char_indices() {
+            if ch == open {
+                depth += 1;
+            } else if ch == close {
+                depth -= 1;
+                if depth == 0 {
+                    closes_at_end = idx + ch.len_utf8() == total_len;
+                    break;
+                }
+            }
+        }
+        if !closes_at_end {
+            return s;
+        }
+        s = &s[open.len_utf8()..total_len - close.len_utf8()];
+    }
+}
+
+fn parse_number_token(tail: &str) -> Option<(f32, usize)> {
+    let bytes = tail.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == 0 {
+        return None;
+    }
+    if i + 1 < bytes.len()
+        && matches!(bytes[i], b'.' | b'-' | b'_')
+        && bytes[i + 1].is_ascii_digit()
+    {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        // Reject date/range tokens like 2024-05-01 or 1-2-3.
+        if i + 1 < bytes.len()
+            && matches!(bytes[i], b'.' | b'-' | b'_')
+            && bytes[i + 1].is_ascii_digit()
+        {
+            return None;
+        }
+    }
+    let num = tail[..i]
+        .replace(['-', '_'], ".")
+        .parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite())?;
+    Some((num, i))
+}
+
+fn strip_marker_suffix<'a>(prefix: &'a str, markers: &[&str]) -> (&'a str, bool) {
+    let trimmed = prefix.trim_end();
+    for &marker in markers {
+        if let Some(head) = strip_suffix_ci(trimmed, marker) {
+            // Avoid stripping ASCII letters out of the middle of an English word.
+            if marker.is_ascii()
+                && marker.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+                && head.bytes().last().is_some_and(|b| b.is_ascii_alphanumeric())
+            {
+                continue;
+            }
+            return (head, true);
+        }
+    }
+    (trimmed, false)
+}
+
+fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
+    let start = s.len().checked_sub(suffix.len())?;
+    if !s.is_char_boundary(start) {
+        return None;
+    }
+    s[start..].eq_ignore_ascii_case(suffix).then_some(&s[..start])
+}
+
+fn combine_title(prefix: &str, suffix: &str) -> Option<String> {
+    let p = prefix.trim_end_matches(is_title_sep).trim();
+    let s = suffix.trim_start_matches(is_title_sep).trim();
+    match (p.is_empty(), s.is_empty()) {
+        (true, true) => None,
+        (true, false) => {
+            let cleaned = strip_outer_parens(s);
+            (!cleaned.is_empty()).then(|| cleaned.into())
+        }
+        (false, true) => {
+            let cleaned = strip_outer_parens(p);
+            (!cleaned.is_empty()).then(|| cleaned.into())
+        }
+        (false, false) => Some(format!("{p} {s}")),
+    }
+}
+
+fn parse_numbered(
+    raw_name: &str,
+    markers: &[&str],
+    units: &[char],
+    allow_bare_leading: bool,
+) -> Option<(f32, Option<String>)> {
+    let s = raw_name.trim();
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let raw_prefix = &s[..start];
+    if SPECIAL_PREFIXES.iter().any(|kw| raw_prefix.contains(kw)) {
+        return None;
+    }
+    let tail = &s[start..];
+    let (num, num_len) = parse_number_token(tail)?;
+    let (prefix_rest, has_marker) = strip_marker_suffix(raw_prefix, markers);
+    let after = &tail[num_len..];
+    let after_ws = after.trim_start();
+
+    if let Some(unit) = after_ws.chars().next().filter(|c| units.contains(c)) {
+        let rest = &after_ws[unit.len_utf8()..];
+        return Some((num, combine_title(prefix_rest, rest)));
+    }
+    if has_marker
+        && (after.is_empty() || after.starts_with(is_title_sep))
+    {
+        return Some((num, combine_title(prefix_rest, after)));
+    }
+    if allow_bare_leading
+        && raw_prefix.is_empty()
+        && (after.is_empty()
+            || after.starts_with(char::is_whitespace)
+            || after.starts_with(['.', '、', '：', ':']))
+    {
+        return Some((num, combine_title("", after)));
+    }
+    None
+}
+
 impl ChapterDto {
     pub fn date(&self) -> Option<i64> {
         match self.created_at {
@@ -241,29 +419,72 @@ impl ChapterDto {
             n => Some(n),
         }
     }
-    pub fn chapter_number(&self) -> Option<f32> {
-        if self.kind != 1 {
-            return None;
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            2 => "番外",
+            3 => "单行本",
+            _ => "单话",
         }
-        let s = self.name.trim();
-        let start = s.find(|c: char| c.is_ascii_digit())?;
-        let tail = &s[start..];
-        let end = tail
-            .find(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-' | '_'))
-            .unwrap_or(tail.len());
-        let suffix = tail[end..].trim_start();
-        if !suffix.is_empty()
-            && !suffix.starts_with(['话', '話', '回', '章', '集', '幕'])
-            && !tail[end..].starts_with(char::is_whitespace)
-        {
-            return None;
-        }
-        tail[..end]
-            .replace(['-', '_'], ".")
-            .parse::<f32>()
-            .ok()
-            .filter(|n| n.is_finite())
     }
+    pub fn meta(&self) -> ChapterMeta {
+        let trimmed = self.name.trim();
+        let fallback = (!trimmed.is_empty()).then(|| trimmed.into());
+        match self.kind {
+            1 => {
+                if let Some((num, title)) = parse_numbered(
+                    trimmed,
+                    &["第", "chapter.", "chapter", "ch.", "ch", "ep.", "ep", "#"],
+                    &['话', '話', '回', '章', '集', '幕'],
+                    true,
+                ) {
+                    ChapterMeta {
+                        chapter_number: Some(num),
+                        volume_number: None,
+                        title,
+                    }
+                } else {
+                    ChapterMeta {
+                        chapter_number: None,
+                        volume_number: None,
+                        title: fallback,
+                    }
+                }
+            }
+            3 => {
+                if let Some((num, title)) = parse_numbered(
+                    trimmed,
+                    &["第", "卷", "volume.", "volume", "vol.", "vol"],
+                    &['卷', '冊', '册', '本'],
+                    false,
+                ) {
+                    ChapterMeta {
+                        chapter_number: None,
+                        volume_number: Some(num),
+                        title,
+                    }
+                } else {
+                    ChapterMeta {
+                        chapter_number: None,
+                        volume_number: None,
+                        title: fallback,
+                    }
+                }
+            }
+            _ => ChapterMeta {
+                chapter_number: None,
+                volume_number: None,
+                title: fallback,
+            },
+        }
+    }
+    pub fn chapter_number(&self) -> Option<f32> {
+        self.meta().chapter_number
+    }
+}
+pub fn has_multiple_chapter_kinds(chapters: &[ChapterDto]) -> bool {
+    chapters
+        .first()
+        .is_some_and(|first| chapters.iter().any(|c| c.kind != first.kind))
 }
 pub fn sorted_chapters(mut chapters: Vec<ChapterDto>, mode: &str) -> Vec<ChapterDto> {
     let keep = |c: &ChapterDto| match mode {

@@ -24,7 +24,58 @@ fn api_error_messages() {
 fn source_version() {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../res/source.json")).unwrap();
-    assert_eq!(source["info"]["version"], 3);
+    assert_eq!(source["info"]["version"], 4);
+}
+
+#[test]
+fn chapter_meta_deduplication_and_kinds() {
+    let make = |kind: i64, name: &str| ChapterDto {
+        id: 1,
+        name: name.into(),
+        cover: None,
+        kind,
+        order: 1,
+        created_at: 0,
+    };
+
+    for (kind, name, ch, vol, title) in [
+        (1, "第36话 (AI翻译)", Some(36.0), None, Some("AI翻译")),
+        (1, "第22话", Some(22.0), None, None),
+        (1, "第01话", Some(1.0), None, None),
+        (1, "第3.1话", Some(3.1), None, None),
+        (1, "第14-2话", Some(14.2), None, None),
+        (1, "6.1话", Some(6.1), None, None),
+        (1, "08话", Some(8.0), None, None),
+        (1, "第66话 (第一季完结)", Some(66.0), None, Some("第一季完结")),
+        (1, "第1话 恶魔", Some(1.0), None, Some("恶魔")),
+        (1, "第679回 G-5真汉子", Some(679.0), None, Some("G-5真汉子")),
+        (1, "第00话前传", Some(0.0), None, Some("前传")),
+        (1, "第12话：标题", Some(12.0), None, Some("标题")),
+        (1, "第12话 (上) (AI翻译)", Some(12.0), None, Some("(上) (AI翻译)")),
+        (1, "机翻06话", Some(6.0), None, Some("机翻")),
+        (1, "0.序章", Some(0.0), None, Some("序章")),
+        (1, "1.冰霜女王之心", Some(1.0), None, Some("冰霜女王之心")),
+        (1, "序章", None, None, Some("序章")),
+        (1, "休息周·圣诞快乐！", None, None, Some("休息周·圣诞快乐！")),
+        (1, "番外1话", None, None, Some("番外1话")),
+        (1, "2024-05-01公告", None, None, Some("2024-05-01公告")),
+        (3, "第01卷", None, Some(1.0), None),
+        (3, "第15卷 特别版", None, Some(15.0), Some("特别版")),
+        (3, "单行本特别篇", None, None, Some("单行本特别篇")),
+        (2, "番外篇01", None, None, Some("番外篇01")),
+        (2, "1-3卷附赠", None, None, Some("1-3卷附赠")),
+        (2, "2027新年贺图", None, None, Some("2027新年贺图")),
+    ] {
+        let meta = make(kind, name).meta();
+        assert_eq!(meta.chapter_number, ch, "chapter_number for {name:?}");
+        assert_eq!(meta.volume_number, vol, "volume_number for {name:?}");
+        assert_eq!(meta.title.as_deref(), title, "title for {name:?}");
+    }
+
+    assert!(!has_multiple_chapter_kinds(&[]));
+    assert!(!has_multiple_chapter_kinds(&[make(1, "第1话"), make(1, "第2话")]));
+    assert!(has_multiple_chapter_kinds(&[make(1, "第1话"), make(2, "番外")]));
+    assert!(has_multiple_chapter_kinds(&[make(1, "第1话"), make(3, "第01卷")]));
 }
 
 #[test]

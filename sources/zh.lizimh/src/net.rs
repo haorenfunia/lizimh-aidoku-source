@@ -280,7 +280,7 @@ pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
         }
         token = login(&email, &pwd)?;
     }
-    let auto_unlock = get("autoAdUnlock").trim() != "false";
+    let auto_unlock = settings::get_bool("autoAdUnlock", true);
     let mut data = match chapter_pages(id, &token) {
         Err(e) if reading_blocked(&e) && auto_unlock => {
             claim_ad_reward(&token)?;
