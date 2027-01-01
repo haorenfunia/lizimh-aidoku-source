@@ -199,8 +199,235 @@ mod source {
                 .collect()
         }
     }
+    fn manga_link(c: ComicItemDto, host: &str) -> Link {
+        let subtitle = c.list_subtitle();
+        let entry = manga(c, host);
+        Link {
+            title: entry.title.clone(),
+            subtitle,
+            image_url: entry.cover.clone(),
+            value: Some(LinkValue::Manga(entry)),
+        }
+    }
+    impl Home for Lizimh {
+        fn get_home(&self) -> Result<HomeLayout> {
+            net::ensure_config();
+            let home_data: HomeData = net::read("/app/api/home/data", "")?;
+            let host = settings::get("cachedPicDomain");
+            let mut components = Vec::new();
+
+            let banner_links: Vec<Link> = home_data
+                .home_swiper_list
+                .into_iter()
+                .filter_map(|swiper| {
+                    let image_url = swiper.resolve_image_url(&host)?;
+                    let title = swiper.title();
+                    let value = if let Some(id) = swiper.comic_id() {
+                        Some(LinkValue::Manga(Manga {
+                            key: id.into(),
+                            title: title.clone(),
+                            cover: Some(image_url.clone()),
+                            url: Some(format!("https://lizimh.com/?id={id}")),
+                            ..Default::default()
+                        }))
+                    } else {
+                        swiper
+                            .external_url()
+                            .map(|url| LinkValue::Url(url.into()))
+                    };
+                    Some(Link {
+                        title,
+                        subtitle: None,
+                        image_url: Some(image_url),
+                        value,
+                    })
+                })
+                .collect();
+            if !banner_links.is_empty() {
+                let auto_scroll = (banner_links.len() > 1).then_some(5.0);
+                components.push(HomeComponent {
+                    title: None,
+                    value: HomeComponentValue::ImageScroller {
+                        links: banner_links,
+                        auto_scroll_interval: auto_scroll,
+                        width: Some(340),
+                        height: Some(191),
+                    },
+                    ..Default::default()
+                });
+            }
+
+            for section in home_data.home_content_list {
+                if section.comic_list.is_empty() {
+                    continue;
+                }
+                let title = {
+                    let t = section.title.trim();
+                    if t.is_empty() {
+                        String::from("精选推荐")
+                    } else {
+                        t.into()
+                    }
+                };
+                let listing = section.show_more.then(|| {
+                    let id = match section.inferred_class_id() {
+                        Some(class_id) => format!("class:{class_id}"),
+                        None => format!("home:{title}"),
+                    };
+                    Listing {
+                        id,
+                        name: title.clone(),
+                        ..Default::default()
+                    }
+                });
+                let entries: Vec<Link> = section
+                    .comic_list
+                    .into_iter()
+                    .map(|c| manga_link(c, &host))
+                    .collect();
+                components.push(HomeComponent {
+                    title: Some(title),
+                    value: HomeComponentValue::Scroller { entries, listing },
+                    ..Default::default()
+                });
+            }
+
+            if let Ok(rank) = net::read::<RankData>("/app/api/rank/list", "") {
+                let entries: Vec<Link> = rank
+                    .unique()
+                    .into_iter()
+                    .take(15)
+                    .map(|c| manga_link(c, &host))
+                    .collect();
+                if !entries.is_empty() {
+                    components.push(HomeComponent {
+                        title: Some("热门排行".into()),
+                        value: HomeComponentValue::MangaList {
+                            ranking: true,
+                            page_size: Some(3),
+                            entries,
+                            listing: Some(Listing {
+                                id: "popular".into(),
+                                name: "热门排行".into(),
+                                ..Default::default()
+                            }),
+                        },
+                        ..Default::default()
+                    });
+                }
+            }
+
+            if let Ok(latest) = net::read::<CategoryData>("/app/api/category/list", "&page=1") {
+                let entries: Vec<Link> = latest
+                    .category_list
+                    .into_iter()
+                    .map(|c| manga_link(c, &host))
+                    .collect();
+                if !entries.is_empty() {
+                    components.push(HomeComponent {
+                        title: Some("最新更新".into()),
+                        value: HomeComponentValue::Scroller {
+                            entries,
+                            listing: Some(Listing {
+                                id: "latest".into(),
+                                name: "最新更新".into(),
+                                ..Default::default()
+                            }),
+                        },
+                        ..Default::default()
+                    });
+                }
+            }
+
+            let tag_filters: Vec<FilterItem> = home_data
+                .home_tab_tags
+                .into_iter()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty())
+                .map(|tag| FilterItem {
+                    title: tag.clone(),
+                    values: Some(vec![FilterValue::Select {
+                        id: "tag".into(),
+                        value: tag,
+                    }]),
+                })
+                .collect();
+            if !tag_filters.is_empty() {
+                components.push(HomeComponent {
+                    title: Some("热门标签".into()),
+                    value: HomeComponentValue::Filters(tag_filters),
+                    ..Default::default()
+                });
+            }
+
+            let class_filters: Vec<FilterItem> = [
+                ("国漫", "class", "1"),
+                ("日漫", "class", "2"),
+                ("韩漫", "class", "3"),
+                ("美漫", "class", "4"),
+                ("精选推荐", "class", "5"),
+                ("已完结", "isend", "2"),
+            ]
+            .into_iter()
+            .map(|(title, id, value)| FilterItem {
+                title: title.into(),
+                values: Some(vec![FilterValue::Select {
+                    id: id.into(),
+                    value: value.into(),
+                }]),
+            })
+            .collect();
+            components.push(HomeComponent {
+                title: Some("分类导航".into()),
+                value: HomeComponentValue::Filters(class_filters),
+                ..Default::default()
+            });
+
+            if components.is_empty() {
+                return Err(AidokuError::message("首页暂无可用内容"));
+            }
+            Ok(HomeLayout { components })
+        }
+    }
     impl ListingProvider for Lizimh {
         fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
+            if let Some(class_id) = listing.id.strip_prefix("class:") {
+                return browse(
+                    "",
+                    page,
+                    vec![FilterValue::Select {
+                        id: "class".into(),
+                        value: class_id.into(),
+                    }],
+                    false,
+                );
+            }
+            if let Some(section_title) = listing.id.strip_prefix("home:") {
+                if page > 1 {
+                    return Ok(MangaPageResult {
+                        entries: vec![],
+                        has_next_page: false,
+                    });
+                }
+                net::ensure_config();
+                let data: HomeData = net::read("/app/api/home/data", "")?;
+                let host = settings::get("cachedPicDomain");
+                let entries = data
+                    .home_content_list
+                    .into_iter()
+                    .find(|s| s.title.trim() == section_title)
+                    .map(|s| {
+                        s.comic_list
+                            .into_iter()
+                            .map(|c| manga(c, &host))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Ok(MangaPageResult {
+                    entries,
+                    has_next_page: false,
+                });
+            }
             browse("", page, vec![], listing.id == "popular")
         }
     }
@@ -355,6 +582,7 @@ mod source {
     }
     register_source!(
         Lizimh,
+        Home,
         ListingProvider,
         ImageRequestProvider,
         PageImageProcessor,

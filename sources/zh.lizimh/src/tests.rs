@@ -24,7 +24,107 @@ fn api_error_messages() {
 fn source_version() {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../res/source.json")).unwrap();
-    assert_eq!(source["info"]["version"], 4);
+    assert_eq!(source["info"]["version"], 5);
+}
+
+#[test]
+fn home_data_and_referer_rules() {
+    let raw = r##"{
+        "code": 201,
+        "data": {
+            "home_swiper_list": [
+                {
+                    "mode": 1,
+                    "pic": "https://i0.hdslb.com/bfs/manga-static/demo.jpg",
+                    "text": "#41A183|葬送的芙莉莲",
+                    "extend": "26824"
+                },
+                {
+                    "mode": 2,
+                    "pic": "/cover/banner.webp",
+                    "text": "活动页",
+                    "extend": "https://www.lizimh.com/"
+                }
+            ],
+            "home_tab_tags": ["冒险", "恋爱", "修真"],
+            "home_content_list": [
+                {
+                    "title": "热播日漫",
+                    "type": 1,
+                    "show_count": 4,
+                    "show_more": true,
+                    "comic_list": [
+                        {
+                            "id": 22613,
+                            "name": "我，当备胎女友就行了",
+                            "author": "にの子",
+                            "tags": "爱情,校园",
+                            "picY": "/cover/a.webp",
+                            "isend": 1,
+                            "class": 2,
+                            "nums": 37
+                        }
+                    ]
+                },
+                {
+                    "title": "精选韩漫",
+                    "type": 2,
+                    "show_count": 6,
+                    "show_more": true,
+                    "comic_list": [
+                        {
+                            "id": 62435,
+                            "name": "健身馆教练",
+                            "author": "WM",
+                            "tags": "",
+                            "picY": "/cover/b.webp",
+                            "isend": 2,
+                            "class": 3,
+                            "nums": 177
+                        }
+                    ]
+                }
+            ]
+        }
+    }"##;
+    let home: HomeData = serde_json::from_str::<ApiEnvelope<HomeData>>(raw)
+        .unwrap()
+        .success()
+        .unwrap();
+    assert_eq!(home.home_swiper_list.len(), 2);
+    assert_eq!(home.home_swiper_list[0].title(), "葬送的芙莉莲");
+    assert_eq!(home.home_swiper_list[0].comic_id(), Some("26824"));
+    assert_eq!(
+        home.home_swiper_list[0].resolve_image_url(COVER).as_deref(),
+        Some("https://i0.hdslb.com/bfs/manga-static/demo.jpg")
+    );
+    assert_eq!(home.home_swiper_list[1].title(), "活动页");
+    assert_eq!(home.home_swiper_list[1].comic_id(), None);
+    assert_eq!(
+        home.home_swiper_list[1].external_url(),
+        Some("https://www.lizimh.com/")
+    );
+    assert_eq!(
+        home.home_swiper_list[1].resolve_image_url(COVER).as_deref(),
+        Some("https://x0.lizimh.net/cover/banner.webp")
+    );
+    assert_eq!(home.home_tab_tags, ["冒险", "恋爱", "修真"]);
+    assert_eq!(home.home_content_list[0].inferred_class_id(), Some(2));
+    assert_eq!(home.home_content_list[1].inferred_class_id(), Some(3));
+    assert_eq!(
+        home.home_content_list[0].comic_list[0].list_subtitle().as_deref(),
+        Some("爱情 · 校园 · 更新至37话")
+    );
+    assert_eq!(
+        home.home_content_list[1].comic_list[0].list_subtitle().as_deref(),
+        Some("WM · 全177话")
+    );
+
+    assert!(should_send_lizimh_referer("https://x0.lizimh.net/cover/a.webp"));
+    assert!(should_send_lizimh_referer("https://i.imge.store/3/1.jpg"));
+    assert!(should_send_lizimh_referer("http://img.xn--49sp21ev1t.com/3/1.jpg"));
+    assert!(!should_send_lizimh_referer("https://i0.hdslb.com/bfs/manga-static/demo.jpg"));
+    assert!(!should_send_lizimh_referer("https://evil-lizimh.net/a.jpg"));
 }
 
 #[test]
