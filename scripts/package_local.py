@@ -13,7 +13,7 @@ WASM = ROOT / "target/wasm32-unknown-unknown/release/lizimh.wasm"
 PUBLIC = ROOT / "public"
 INDEX = PUBLIC / "index.min.json"
 REQUIRED = {
-    "get_search_manga_list", "get_manga_update", "get_page_list",
+    "get_home", "get_search_manga_list", "get_manga_update", "get_page_list",
     "get_manga_list", "get_image_request", "process_page_image",
     "handle_basic_login", "handle_notification", "handle_deep_link",
 }

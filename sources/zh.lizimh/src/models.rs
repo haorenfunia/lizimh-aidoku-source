@@ -140,12 +140,131 @@ pub fn extract_normalized_path_and_query(url: &str) -> Option<String> {
     };
     Some(format!("/{}", path.trim_start_matches('/')))
 }
+pub fn should_send_lizimh_referer(url: &str) -> bool {
+    let Some(rest) = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default();
+    ["lizimh.com", "lizimh.net", "imge.store", "xn--49sp21ev1t.com"]
+        .iter()
+        .any(|suffix| {
+            host.eq_ignore_ascii_case(suffix)
+                || (host.len() > suffix.len()
+                    && host.as_bytes()[host.len() - suffix.len() - 1] == b'.'
+                    && host[host.len() - suffix.len()..].eq_ignore_ascii_case(suffix))
+        })
+}
+#[derive(Deserialize)]
+pub struct HomeData {
+    #[serde(default)]
+    pub home_swiper_list: Vec<HomeSwiperDto>,
+    #[serde(default)]
+    pub home_tab_tags: Vec<String>,
+    #[serde(default)]
+    pub home_content_list: Vec<HomeSectionDto>,
+}
+#[derive(Deserialize)]
+pub struct HomeSwiperDto {
+    #[serde(default, deserialize_with = "number")]
+    pub mode: i64,
+    #[serde(default)]
+    pub pic: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub extend: String,
+}
+impl HomeSwiperDto {
+    pub fn title(&self) -> String {
+        let trimmed = self.text.trim();
+        if let Some((prefix, rest)) = trimmed.split_once('|')
+            && prefix.trim().starts_with('#')
+            && !rest.trim().is_empty()
+        {
+            return rest.trim().into();
+        }
+        trimmed.into()
+    }
+    pub fn comic_id(&self) -> Option<&str> {
+        if self.mode != 1 {
+            return None;
+        }
+        let ext = self.extend.trim();
+        if !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_digit()) {
+            return Some(ext);
+        }
+        deep_link(ext)
+    }
+    pub fn external_url(&self) -> Option<&str> {
+        let ext = self.extend.trim();
+        (ext.starts_with("https://") || ext.starts_with("http://")).then_some(ext)
+    }
+    pub fn resolve_image_url(&self, host: &str) -> Option<String> {
+        resolve_chapter_image_url(&self.pic, if host.is_empty() { COVER } else { host })
+    }
+}
+#[derive(Deserialize)]
+pub struct HomeSectionDto {
+    #[serde(default)]
+    pub title: String,
+    #[serde(rename = "type", default, deserialize_with = "number")]
+    pub kind: i64,
+    #[serde(default, deserialize_with = "number")]
+    pub show_count: i64,
+    #[serde(default)]
+    pub show_more: bool,
+    #[serde(default)]
+    pub show_sub_title: bool,
+    #[serde(default, deserialize_with = "number")]
+    pub sub_title_type: i64,
+    #[serde(default)]
+    pub comic_list: Vec<ComicItemDto>,
+}
+impl HomeSectionDto {
+    pub fn inferred_class_id(&self) -> Option<i64> {
+        let mut iter = self
+            .comic_list
+            .iter()
+            .map(|c| c.class_id)
+            .filter(|&id| id > 0);
+        if let Some(first) = iter.next()
+            && iter.all(|id| id == first)
+        {
+            return Some(first);
+        }
+        let title = self.title.trim();
+        if title.contains("国漫") {
+            Some(1)
+        } else if title.contains("日漫") {
+            Some(2)
+        } else if title.contains("韩漫") {
+            Some(3)
+        } else if title.contains("美漫") {
+            Some(4)
+        } else if title.contains("精选推荐") {
+            Some(5)
+        } else {
+            None
+        }
+    }
+}
 #[derive(Deserialize)]
 pub struct RankData {
     pub rank_list: Vec<RankGroup>,
 }
 #[derive(Deserialize)]
 pub struct RankGroup {
+    #[serde(default)]
+    pub name: String,
     pub comic_list: Vec<ComicItemDto>,
 }
 impl RankData {
@@ -188,6 +307,10 @@ pub struct ComicItemDto {
     pub landscape: Option<String>,
     #[serde(default, deserialize_with = "number")]
     pub isend: i64,
+    #[serde(rename = "class", default, deserialize_with = "number")]
+    pub class_id: i64,
+    #[serde(default, deserialize_with = "number")]
+    pub nums: i64,
 }
 #[derive(Debug, PartialEq)]
 pub enum Status {
@@ -208,6 +331,37 @@ impl ComicItemDto {
             .into_iter()
             .flatten()
             .find_map(|p| resolve_chapter_image_url(p, if host.is_empty() { COVER } else { host }))
+    }
+    pub fn list_subtitle(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(tags) = &self.tags {
+            let tag_str: Vec<&str> = tags
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && *t != "[]")
+                .take(3)
+                .collect();
+            if !tag_str.is_empty() {
+                parts.push(tag_str.join(" · "));
+            }
+        }
+        if parts.is_empty()
+            && let Some(author) = self
+                .author
+                .as_deref()
+                .map(str::trim)
+                .filter(|a| !a.is_empty() && *a != "[]")
+        {
+            parts.push(author.into());
+        }
+        if self.nums > 0 {
+            let label = match self.status() {
+                Status::Completed => format!("全{}话", self.nums),
+                _ => format!("更新至{}话", self.nums),
+            };
+            parts.push(label);
+        }
+        (!parts.is_empty()).then(|| parts.join(" · "))
     }
 }
 #[derive(Deserialize)]

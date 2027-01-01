@@ -304,5 +304,12 @@ pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
     Ok(core::mem::take(&mut data.pics))
 }
 pub fn image(url: &str) -> Result<Request> {
-    Ok(Request::get(url)?.header("Referer","https://www.lizimh.com/").header("User-Agent","Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"))
+    let mut req = Request::get(url)?.header(
+        "User-Agent",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    );
+    if should_send_lizimh_referer(url) {
+        req = req.header("Referer", "https://www.lizimh.com/");
+    }
+    Ok(req)
 }
