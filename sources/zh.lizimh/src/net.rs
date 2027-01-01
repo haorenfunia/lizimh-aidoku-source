@@ -1,11 +1,14 @@
 use crate::{
-    crypto::sign_api_path,
+    crypto::{build_trans_id, is_reading_time_error, sign_api_path},
     models::*,
     settings::{self, get, set},
 };
 use aidoku::{
     AidokuError, Result,
-    imports::{net::Request, std::current_date},
+    imports::{
+        net::Request,
+        std::{current_date, sleep},
+    },
 };
 use alloc::{format, string::String, vec::Vec};
 use serde::de::DeserializeOwned;
@@ -41,11 +44,15 @@ enum Action<'a> {
     Login(Vec<u8>),
     Chapter(&'a str),
 }
-fn api<T: DeserializeOwned>(
+const AD_PARAMS: &str = "&packname=com.jy.zyds&appsign256=&platform=ios";
+const AD_MAX_ROUNDS: u32 = 5;
+const AD_MAX_WAIT_SECS: i64 = 70;
+
+fn api_envelope(
     path: &str,
     params: &str,
     action: Action,
-) -> core::result::Result<T, Failure> {
+) -> core::result::Result<ApiEnvelope<Value>, Failure> {
     let choice = get("apiHost");
     let hosts: &[&str] = match choice.as_str() {
         MAIN => &[MAIN],
@@ -113,15 +120,92 @@ fn api<T: DeserializeOwned>(
         if code >= 500 {
             continue;
         }
-        let data = envelope.data.ok_or(Failure::Rejected(msg))?;
-        let Ok(parsed) = serde_json::from_value(data) else {
-            continue;
-        };
         set("cachedApiHost", host);
-        return Ok(parsed);
+        return Ok(ApiEnvelope {
+            code,
+            msg,
+            data: envelope.data,
+        });
     }
     Err(Failure::Network)
 }
+
+fn api<T: DeserializeOwned>(
+    path: &str,
+    params: &str,
+    action: Action,
+) -> core::result::Result<T, Failure> {
+    let envelope = api_envelope(path, params, action)?;
+    let data = envelope.data.ok_or(Failure::Rejected(envelope.msg))?;
+    serde_json::from_value(data).map_err(|_| Failure::Rejected(None))
+}
+
+fn reading_blocked(error: &Failure) -> bool {
+    match error {
+        Failure::Business(_, Some(msg))
+        | Failure::Auth(Some(msg))
+        | Failure::Rejected(Some(msg)) => is_reading_time_error(msg),
+        _ => false,
+    }
+}
+
+fn ad_progress(token: &str) -> core::result::Result<AdProgressData, Failure> {
+    api(
+        "/app/api/ad/reward/progress",
+        AD_PARAMS,
+        Action::Chapter(token),
+    )
+}
+
+/// 伪造广告奖励回执：不看广告，直接向 /app/api/ad/reward/query 登记 transId，直到阅读时长 > 0
+fn claim_ad_reward(token: &str) -> Result<()> {
+    for round in 0..AD_MAX_ROUNDS {
+        let progress = ad_progress(token).map_err(AidokuError::from)?;
+        if progress.remaining_seconds > 0 {
+            return Ok(());
+        }
+        if progress.remaining_count <= 0 {
+            return Err(AidokuError::message("今日广告奖励次数已用完，明天再试"));
+        }
+        let wait = progress.cooldown_until - current_date();
+        if wait > 0 {
+            if wait > AD_MAX_WAIT_SECS {
+                return Err(AidokuError::message(format!("广告奖励冷却中，还需 {wait} 秒")));
+            }
+            sleep(wait as i32 + 1);
+        }
+        let query = format!(
+            "{AD_PARAMS}&transId={}",
+            build_trans_id(current_date(), round as u64 + 1)
+        );
+        let claimed = match api_envelope(
+            "/app/api/ad/reward/query",
+            &query,
+            Action::Chapter(token),
+        ) {
+            Ok(_) => true,
+            Err(e @ Failure::Auth(_)) | Err(e @ Failure::Network) => {
+                return Err(e.into());
+            }
+            Err(_) => false,
+        };
+        if !claimed {
+            continue;
+        }
+        for _ in 0..3 {
+            sleep(1);
+            let latest = ad_progress(token).map_err(AidokuError::from)?;
+            if latest.remaining_seconds > 0 {
+                return Ok(());
+            }
+            if latest.remaining_count <= 0 {
+                break;
+            }
+        }
+    }
+    Err(AidokuError::message("广告奖励未到账，请稍后重试"))
+}
+
 pub fn read<T: DeserializeOwned>(path: &str, params: &str) -> Result<T> {
     Ok(api(path, params, Action::Read)?)
 }
@@ -173,6 +257,14 @@ pub fn login(email: &str, pwd: &str) -> Result<String> {
     set("cachedToken", token);
     Ok(token.into())
 }
+fn chapter_pages(id: i64, token: &str) -> core::result::Result<ChapterPagesData, Failure> {
+    api(
+        &format!("/app/api/chapter/v3/{id}"),
+        "",
+        Action::Chapter(token),
+    )
+}
+
 pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
     let manual = get("manualToken");
     let mut token = clean_token(&manual).into();
@@ -188,16 +280,28 @@ pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
         }
         token = login(&email, &pwd)?;
     }
-    let path = format!("/app/api/chapter/v3/{id}");
-    let fetch = |token: &str| api::<ChapterPagesData>(&path, "", Action::Chapter(token));
-    let data = match fetch(&token) {
-        Err(Failure::Auth(_)) if saved && !refreshed => fetch(&login(&email, &pwd)?)?,
+    let auto_unlock = get("autoAdUnlock").trim() != "false";
+    let mut data = match chapter_pages(id, &token) {
+        Err(e) if reading_blocked(&e) && auto_unlock => {
+            claim_ad_reward(&token)?;
+            chapter_pages(id, &token)?
+        }
+        Err(Failure::Auth(_)) if saved && !refreshed => {
+            let fresh = login(&email, &pwd)?;
+            match chapter_pages(id, &fresh) {
+                Err(e) if reading_blocked(&e) && auto_unlock => {
+                    claim_ad_reward(&fresh)?;
+                    chapter_pages(id, &fresh)?
+                }
+                other => other?,
+            }
+        }
         other => other?,
     };
     if data.pics.is_empty() {
         return Err(AidokuError::message("章节暂无可用图片，请检查阅读权限"));
     }
-    Ok(data.pics)
+    Ok(core::mem::take(&mut data.pics))
 }
 pub fn image(url: &str) -> Result<Request> {
     Ok(Request::get(url)?.header("Referer","https://www.lizimh.com/").header("User-Agent","Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"))

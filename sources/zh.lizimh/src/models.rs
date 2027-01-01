@@ -33,6 +33,15 @@ impl<T> ApiEnvelope<T> {
     }
 }
 #[derive(Deserialize)]
+pub struct AdProgressData {
+    #[serde(default, deserialize_with = "number")]
+    pub cooldown_until: i64,
+    #[serde(default, deserialize_with = "number")]
+    pub remaining_count: i64,
+    #[serde(default, deserialize_with = "number")]
+    pub remaining_seconds: i64,
+}
+#[derive(Deserialize)]
 pub struct ConfigV3Data {
     pub cfg_general: General,
 }

@@ -68,6 +68,28 @@ pub fn sign_api_path(path: &str, timestamp_secs: i64) -> String {
     )
 }
 
+/// 伪造广告奖励回执用的 transId：16 字节伪随机 hex _ 8 位随机数 _ 毫秒时间戳
+pub fn build_trans_id(now_secs: i64, seq: u64) -> String {
+    let mut state = (now_secs as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ seq.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+        ^ 0x94D0_49BB_1331_11EB;
+    let mut hex = String::new();
+    for _ in 0..16 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        hex.push_str(&format!("{:02x}", (state & 0xFF) as u8));
+    }
+    let rand = 10_000_000 + (state % 90_000_000);
+    let millis = now_secs * 1000 + (state % 1000) as i64;
+    format!("{hex}_{rand}_{millis}")
+}
+
+/// 服务端拒访时用于判定「阅读时长不足」的关键词
+pub fn is_reading_time_error(msg: &str) -> bool {
+    ["阅读时间", "阅读时长", "观看广告"].iter().any(|k| msg.contains(k))
+}
+
 pub fn is_valid_image_header(bytes: &[u8]) -> bool {
     bytes.len() >= 12
         && (bytes.starts_with(&[0xFF, 0xD8, 0xFF])

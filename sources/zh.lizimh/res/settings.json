@@ -29,6 +29,13 @@
     "title": "阅读与线路",
     "items": [
       {
+        "type": "switch",
+        "key": "autoAdUnlock",
+        "title": "阅读时长不足时自动领取广告奖励",
+        "subtitle": "遇到阅读时长不足时自动伪造广告奖励回执并重试，每日次数与冷却由服务端限制",
+        "default": true
+      },
+      {
         "type": "select",
         "key": "chapterMode",
         "title": "章节显示模式",

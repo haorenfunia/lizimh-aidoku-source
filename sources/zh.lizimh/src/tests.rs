@@ -24,7 +24,26 @@ fn api_error_messages() {
 fn source_version() {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../res/source.json")).unwrap();
-    assert_eq!(source["info"]["version"], 2);
+    assert_eq!(source["info"]["version"], 3);
+}
+
+#[test]
+fn ad_reward_helpers() {
+    let id = build_trans_id(1_700_000_000, 1);
+    let parts: Vec<&str> = id.split('_').collect();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0].len(), 32);
+    assert!(parts[0].chars().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(parts[1].len(), 8);
+    assert_eq!(parts[2].len(), 13);
+    assert!(parts[2].starts_with("1700000000"));
+    assert!(is_reading_time_error("阅读时长不足，请观看广告领取"));
+    assert!(!is_reading_time_error("无权阅读"));
+    let p: AdProgressData = serde_json::from_str(
+        r#"{"cooldown_until":"1700000000","remaining_count":3,"remaining_seconds":"0"}"#,
+    )
+    .unwrap();
+    assert_eq!((p.remaining_seconds, p.remaining_count, p.cooldown_until), (0, 3, 1_700_000_000));
 }
 
 #[test]
