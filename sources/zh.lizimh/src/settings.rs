@@ -4,6 +4,16 @@ use alloc::string::String;
 pub fn get(key: &str) -> String {
     defaults_get(key).unwrap_or_default()
 }
+pub fn get_bool(key: &str, default: bool) -> bool {
+    if let Some(value) = defaults_get::<bool>(key) {
+        return value;
+    }
+    match get(key).trim() {
+        "true" | "1" => true,
+        "false" | "0" => false,
+        _ => default,
+    }
+}
 pub fn set(key: &str, value: &str) {
     defaults_set(key, DefaultValue::String(value.into()))
 }

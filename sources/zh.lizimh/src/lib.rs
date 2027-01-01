@@ -134,30 +134,21 @@ mod source {
                 entry.chapters = old;
             }
             if chapters {
-                let hosts = net::hosts();
+                let list = sorted_chapters(data.chapters, &settings::get("chapterMode"));
+                let show_kind = has_multiple_chapter_kinds(&list);
                 entry.chapters = Some(
-                    sorted_chapters(data.chapters, &settings::get("chapterMode"))
-                        .into_iter()
-                        .map(|c| Chapter {
-                            key: c.id.to_string(),
-                            chapter_number: c.chapter_number(),
-                            date_uploaded: c.date(),
-                            thumbnail: c.cover.as_deref().and_then(|s| {
-                                let trimmed = s.trim();
-                                (!trimmed.starts_with("$jp$"))
-                                    .then(|| resolve_chapter_image_url(trimmed, &hosts[0]))
-                                    .flatten()
-                            }),
-                            scanlators: Some(vec![
-                                match c.kind {
-                                    2 => "番外",
-                                    3 => "单行本",
-                                    _ => "单话",
-                                }
-                                .into(),
-                            ]),
-                            title: Some(c.name),
-                            ..Default::default()
+                    list.into_iter()
+                        .map(|c| {
+                            let meta = c.meta();
+                            Chapter {
+                                key: c.id.to_string(),
+                                chapter_number: meta.chapter_number,
+                                volume_number: meta.volume_number,
+                                date_uploaded: c.date(),
+                                scanlators: show_kind.then(|| vec![c.kind_label().into()]),
+                                title: meta.title,
+                                ..Default::default()
+                            }
                         })
                         .collect(),
                 )
