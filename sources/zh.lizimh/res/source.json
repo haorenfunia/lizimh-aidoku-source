@@ -1,0 +1,28 @@
+{
+  "info": {
+    "id": "zh.lizimh",
+    "name": "栗子漫画",
+    "version": 1,
+    "languages": [
+      "zh"
+    ],
+    "contentRating": 2,
+    "url": "https://mh.lizimh.net",
+    "minAppVersion": "0.7.1"
+  },
+  "config": {
+    "hidesFiltersWhileSearching": true,
+    "supportsTagSearch": true,
+    "supportsAuthorSearch": false
+  },
+  "listings": [
+    {
+      "id": "popular",
+      "name": "热门排行"
+    },
+    {
+      "id": "latest",
+      "name": "最新更新"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+[
+  {
+    "type": "group",
+    "key": "account",
+    "title": "账号登录",
+    "items": [
+      {
+        "type": "login",
+        "method": "basic",
+        "key": "accountLogin",
+        "title": "栗子漫画账号登录",
+        "logoutTitle": "退出登录",
+        "notification": "accountLoginChanged",
+        "useEmail": true
+      },
+      {
+        "type": "text",
+        "key": "manualToken",
+        "title": "官方凭证 Token（选填）",
+        "placeholder": "粘贴 authorization token，优先于账号密码",
+        "secure": true,
+        "autocorrectionDisabled": true
+      }
+    ]
+  },
+  {
+    "type": "group",
+    "key": "reading",
+    "title": "阅读与线路",
+    "items": [
+      {
+        "type": "select",
+        "key": "chapterMode",
+        "title": "章节显示模式",
+        "values": [
+          "chapter",
+          "all",
+          "volume"
+        ],
+        "titles": [
+          "仅单话与番外（推荐）",
+          "全部章节",
+          "仅单行本与番外"
+        ],
+        "default": "chapter"
+      },
+      {
+        "type": "select",
+        "key": "apiHost",
+        "title": "API 线路",
+        "values": [
+          "auto",
+          "https://mh.lizimh.net",
+          "https://cdn.xn--49sp21ev1t.com"
+        ],
+        "titles": [
+          "自动切换（推荐）",
+          "主站 (mh.lizimh.net)",
+          "备用线路 (cdn.xn--49sp21ev1t.com)"
+        ],
+        "default": "auto"
+      },
+      {
+        "type": "select",
+        "key": "imageHost",
+        "title": "图片线路",
+        "values": [
+          "auto",
+          "https://i.imge.store",
+          "http://img.xn--49sp21ev1t.com"
+        ],
+        "titles": [
+          "自动选择（优先 HTTPS）",
+          "i.imge.store (HTTPS)",
+          "img.xn--49sp21ev1t.com (HTTP)"
+        ],
+        "default": "auto"
+      }
+    ]
+  }
+]
