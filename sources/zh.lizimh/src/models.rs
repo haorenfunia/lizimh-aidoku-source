@@ -257,6 +257,69 @@ impl HomeSectionDto {
         }
     }
 }
+impl HomeData {
+    pub fn featured_comics(&self, limit: usize) -> Vec<ComicItemDto> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+
+        for swiper in &self.home_swiper_list {
+            let Some(id) = swiper.comic_id().and_then(|s| s.parse::<i64>().ok()) else {
+                continue;
+            };
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(found) = self
+                .home_content_list
+                .iter()
+                .flat_map(|s| s.comic_list.iter())
+                .find(|c| c.id == id)
+            {
+                out.push(found.clone());
+            } else {
+                out.push(ComicItemDto {
+                    id,
+                    name: swiper.title(),
+                    author: None,
+                    tags: None,
+                    content: None,
+                    portrait: (!swiper.pic.trim().is_empty()).then(|| swiper.pic.clone()),
+                    landscape: None,
+                    isend: 0,
+                    class_id: 0,
+                    nums: 0,
+                });
+            }
+            if out.len() >= limit {
+                return out;
+            }
+        }
+
+        let max_len = self
+            .home_content_list
+            .iter()
+            .map(|s| s.comic_list.len())
+            .max()
+            .unwrap_or(0);
+        for idx in 0..max_len {
+            for section in &self.home_content_list {
+                let Some(comic) = section.comic_list.get(idx) else {
+                    continue;
+                };
+                if seen.insert(comic.id) {
+                    out.push(comic.clone());
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+}
 #[derive(Deserialize)]
 pub struct RankData {
     pub rank_list: Vec<RankGroup>,
@@ -293,7 +356,7 @@ pub struct ChapterPagesData {
 pub struct LoginData {
     pub token: String,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ComicItemDto {
     #[serde(deserialize_with = "number")]
     pub id: i64,
