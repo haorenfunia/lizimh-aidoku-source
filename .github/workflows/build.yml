@@ -25,7 +25,10 @@ jobs:
       - run: cargo install --git https://github.com/Aidoku/aidoku-rs --rev e1320b0a2e11afb59e4dee374883a2212d325699 aidoku-cli --locked
       - run: aidoku package sources/zh.lizimh
       - run: aidoku build sources/zh.lizimh/package.aix --name "栗子漫画 Aidoku Source"
-      - run: test -s public/sources/zh.lizimh-v1.aix && test -s public/index.min.json
+      - run: |
+          version=$(jq -er '.info.version' sources/zh.lizimh/res/source.json)
+          test -s "public/sources/zh.lizimh-v${version}.aix"
+          test -s public/index.min.json
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public

@@ -13,9 +13,19 @@ pub fn clear_account() {
     }
 }
 pub fn account_changed() {
-    if defaults_get::<bool>("accountLogin") == Some(true) {
-        defaults_set("cachedToken", DefaultValue::Null)
-    } else {
+    if get("accountLogin").trim().is_empty() {
         clear_account()
     }
+}
+pub fn credentials() -> (String, String) {
+    let email = get("savedEmail");
+    let password = get("savedPassword");
+    if email.trim().is_empty() || password.is_empty() {
+        // Recover the native credential pair after upgrading from v1.
+        return (
+            get("accountLogin.username").trim().into(),
+            get("accountLogin.password"),
+        );
+    }
+    (email, password)
 }

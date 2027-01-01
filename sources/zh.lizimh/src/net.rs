@@ -1,7 +1,7 @@
 use crate::{
     crypto::sign_api_path,
     models::*,
-    settings::{get, set},
+    settings::{self, get, set},
 };
 use aidoku::{
     AidokuError, Result,
@@ -15,17 +15,25 @@ const MAIN: &str = "https://mh.lizimh.net";
 const BACKUP: &str = "https://cdn.xn--49sp21ev1t.com";
 const LOGIN: &str = "请在源设置中登录自己的栗子漫画账号或填写有效 Token";
 enum Failure {
-    Auth,
+    Auth(Option<String>),
+    Business(i64, Option<String>),
     Network,
-    Rejected,
+    Rejected(Option<String>),
 }
 impl From<Failure> for AidokuError {
     fn from(e: Failure) -> Self {
-        AidokuError::message(match e {
-            Failure::Auth => LOGIN,
-            Failure::Network => "栗子漫画线路连接失败，请切换 API 线路",
-            Failure::Rejected => "栗子漫画未返回可用数据，请检查账号权限或稍后重试",
-        })
+        match e {
+            Failure::Auth(msg) => AidokuError::message(msg.as_deref().unwrap_or(LOGIN)),
+            Failure::Business(code, msg) => AidokuError::message(format!(
+                "{}（错误码：{code}）",
+                msg.as_deref().unwrap_or("栗子漫画拒绝了请求")
+            )),
+            Failure::Network => AidokuError::message("栗子漫画线路连接失败，请切换 API 线路"),
+            Failure::Rejected(msg) => AidokuError::message(
+                msg.as_deref()
+                    .unwrap_or("栗子漫画未返回可用数据，请检查账号权限或稍后重试"),
+            ),
+        }
     }
 }
 enum Action<'a> {
@@ -64,24 +72,48 @@ fn api<T: DeserializeOwned>(
         else {
             continue;
         };
-        match response.status_code() {
-            401 => return Err(Failure::Auth),
-            200..=299 => (),
-            _ => continue,
-        }
-        let Ok(bytes) = response.get_data() else {
+        let status = response.status_code();
+        if !matches!(status, 200..=299 | 400 | 401 | 403) {
             continue;
+        }
+        let bytes = response.get_data().unwrap_or_default();
+        let envelope = match serde_json::from_slice::<ApiEnvelope<Value>>(&bytes) {
+            Ok(envelope) => envelope,
+            Err(_) if status >= 400 => {
+                // HTTP errors may omit code. A non-JSON 403 can be a proxy failure.
+                let json = serde_json::from_slice::<Value>(&bytes).ok();
+                if status == 403 && json.is_none() {
+                    continue;
+                }
+                ApiEnvelope {
+                    code: status.into(),
+                    msg: json
+                        .as_ref()
+                        .and_then(|v| v["msg"].as_str())
+                        .map(String::from),
+                    data: None,
+                }
+            }
+            Err(_) => continue,
         };
-        let Ok(envelope) = serde_json::from_slice::<ApiEnvelope<Value>>(&bytes) else {
-            continue;
-        };
-        if envelope.code == 401 {
-            return Err(Failure::Auth);
+        let code = envelope.code;
+        let msg = envelope.msg.filter(|s| !s.trim().is_empty());
+        if status == 401
+            || code == 401
+            || (matches!(action, Action::Chapter(_)) && (status == 403 || code == 403))
+        {
+            return Err(Failure::Auth(msg));
         }
-        if envelope.code >= 500 {
+        if !matches!(code, 200 | 201) && code < 500 {
+            return Err(Failure::Business(code, msg));
+        }
+        if matches!(status, 400 | 403) {
+            return Err(Failure::Business(status.into(), msg));
+        }
+        if code >= 500 {
             continue;
         }
-        let data = envelope.success().ok_or(Failure::Rejected)?;
+        let data = envelope.data.ok_or(Failure::Rejected(msg))?;
         let Ok(parsed) = serde_json::from_value(data) else {
             continue;
         };
@@ -144,8 +176,7 @@ pub fn login(email: &str, pwd: &str) -> Result<String> {
 pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
     let manual = get("manualToken");
     let mut token = clean_token(&manual).into();
-    let email = get("savedEmail");
-    let pwd = get("savedPassword");
+    let (email, pwd) = settings::credentials();
     let saved = !email.is_empty() && !pwd.is_empty();
     if String::is_empty(&token) {
         token = get("cachedToken")
@@ -160,7 +191,7 @@ pub fn get_chapter_pages(id: i64) -> Result<Vec<String>> {
     let path = format!("/app/api/chapter/v3/{id}");
     let fetch = |token: &str| api::<ChapterPagesData>(&path, "", Action::Chapter(token));
     let data = match fetch(&token) {
-        Err(Failure::Auth) if saved && !refreshed => fetch(&login(&email, &pwd)?)?,
+        Err(Failure::Auth(_)) if saved && !refreshed => fetch(&login(&email, &pwd)?)?,
         other => other?,
     };
     if data.pics.is_empty() {

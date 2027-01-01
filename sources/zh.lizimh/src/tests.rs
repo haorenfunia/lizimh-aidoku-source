@@ -3,6 +3,31 @@ use serde::de::DeserializeOwned;
 use std::{fs, path::PathBuf};
 
 #[test]
+fn api_error_messages() {
+    for (body, code, msg) in [
+        (r#"{"code":400,"msg":"阅读时长不足"}"#, 400, "阅读时长不足"),
+        (
+            r#"{"code":"401","msg":"登录已失效","data":null}"#,
+            401,
+            "登录已失效",
+        ),
+        (r#"{"code":403,"msg":"无权阅读"}"#, 403, "无权阅读"),
+    ] {
+        let envelope: ApiEnvelope<ChapterPagesData> = serde_json::from_str(body).unwrap();
+        assert_eq!(envelope.code, code);
+        assert_eq!(envelope.msg.as_deref(), Some(msg));
+        assert!(envelope.success().is_none());
+    }
+}
+
+#[test]
+fn source_version() {
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../res/source.json")).unwrap();
+    assert_eq!(source["info"]["version"], 2);
+}
+
+#[test]
 fn signature() {
     assert_eq!(
         sign_api_path("/app/api/rank/list", 1700000000),

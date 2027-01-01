@@ -170,9 +170,26 @@ mod source {
                 .parse()
                 .map_err(|_| AidokuError::message("章节 ID 无效"))?;
             net::ensure_config();
+            let pics = match net::get_chapter_pages(id) {
+                Ok(pics) => pics,
+                Err(err) => {
+                    let reason = match err {
+                        AidokuError::Message(message) => message,
+                        other => format!("读取章节时发生错误（{}）", other.error_code()),
+                    };
+                    return Ok(vec![Page {
+                        content: PageContent::text(format!(
+                            "## 章节加载失败\n\n原因：{reason}\n\n\
+                             - 未登录或登录已失效：请前往「源设置 → 账号登录」，或填写有效 Token。\n\
+                             - 阅读时长不足：请先在栗子漫画官方 App 解锁本章。\n\
+                             - 网络异常：请在源设置中切换 API 线路后重试。"
+                        )),
+                        ..Default::default()
+                    }]);
+                }
+            };
             let hosts = net::hosts();
-            net::get_chapter_pages(id)?
-                .into_iter()
+            pics.into_iter()
                 .map(|pic| {
                     let url = resolve_chapter_image_url(&pic, &hosts[0])
                         .ok_or_else(|| AidokuError::message("章节图片地址无效"))?;
@@ -330,7 +347,7 @@ mod source {
             if username.trim().is_empty() || password.is_empty() {
                 return Ok(false);
             }
-            Ok(net::login(username.trim(), &password).is_ok())
+            net::login(username.trim(), &password).map(|_| true)
         }
     }
     impl NotificationHandler for Lizimh {

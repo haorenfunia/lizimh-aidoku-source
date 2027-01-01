@@ -19,6 +19,8 @@ fn number<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
 pub struct ApiEnvelope<T> {
     #[serde(deserialize_with = "number")]
     pub code: i64,
+    #[serde(default)]
+    pub msg: Option<String>,
     pub data: Option<T>,
 }
 impl<T> ApiEnvelope<T> {
