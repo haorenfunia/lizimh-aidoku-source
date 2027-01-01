@@ -216,42 +216,18 @@ mod source {
             let host = settings::get("cachedPicDomain");
             let mut components = Vec::new();
 
-            let banner_links: Vec<Link> = home_data
-                .home_swiper_list
+            let featured: Vec<Manga> = home_data
+                .featured_comics(6)
                 .into_iter()
-                .filter_map(|swiper| {
-                    let image_url = swiper.resolve_image_url(&host)?;
-                    let title = swiper.title();
-                    let value = if let Some(id) = swiper.comic_id() {
-                        Some(LinkValue::Manga(Manga {
-                            key: id.into(),
-                            title: title.clone(),
-                            cover: Some(image_url.clone()),
-                            url: Some(format!("https://lizimh.com/?id={id}")),
-                            ..Default::default()
-                        }))
-                    } else {
-                        swiper
-                            .external_url()
-                            .map(|url| LinkValue::Url(url.into()))
-                    };
-                    Some(Link {
-                        title,
-                        subtitle: None,
-                        image_url: Some(image_url),
-                        value,
-                    })
-                })
+                .map(|c| manga(c, &host))
                 .collect();
-            if !banner_links.is_empty() {
-                let auto_scroll = (banner_links.len() > 1).then_some(5.0);
+            if !featured.is_empty() {
+                let auto_scroll = (featured.len() > 1).then_some(5.0);
                 components.push(HomeComponent {
                     title: None,
-                    value: HomeComponentValue::ImageScroller {
-                        links: banner_links,
+                    value: HomeComponentValue::BigScroller {
+                        entries: featured,
                         auto_scroll_interval: auto_scroll,
-                        width: Some(340),
-                        height: Some(191),
                     },
                     ..Default::default()
                 });

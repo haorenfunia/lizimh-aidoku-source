@@ -24,7 +24,8 @@ fn api_error_messages() {
 fn source_version() {
     let source: serde_json::Value =
         serde_json::from_str(include_str!("../res/source.json")).unwrap();
-    assert_eq!(source["info"]["version"], 5);
+    assert_eq!(source["info"]["version"], 6);
+    assert!(source.get("listings").is_none());
 }
 
 #[test]
@@ -63,6 +64,16 @@ fn home_data_and_referer_rules() {
                             "isend": 1,
                             "class": 2,
                             "nums": 37
+                        },
+                        {
+                            "id": 26824,
+                            "name": "葬送者芙莉莲",
+                            "author": "山田钟人",
+                            "tags": "搞笑,冒险",
+                            "picY": "/cover/frieren.webp",
+                            "isend": 1,
+                            "class": 2,
+                            "nums": 162
                         }
                     ]
                 },
@@ -119,6 +130,15 @@ fn home_data_and_referer_rules() {
         home.home_content_list[1].comic_list[0].list_subtitle().as_deref(),
         Some("WM · 全177话")
     );
+
+    let featured = home.featured_comics(6);
+    assert_eq!(
+        featured.iter().map(|c| c.id).collect::<Vec<_>>(),
+        [26824, 22613, 62435]
+    );
+    // Swiper comic should reuse full metadata (portrait cover + author + tags) from sections.
+    assert_eq!(featured[0].portrait.as_deref(), Some("/cover/frieren.webp"));
+    assert_eq!(featured[0].author.as_deref(), Some("山田钟人"));
 
     assert!(should_send_lizimh_referer("https://x0.lizimh.net/cover/a.webp"));
     assert!(should_send_lizimh_referer("https://i.imge.store/3/1.jpg"));
